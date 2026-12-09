@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CEO Stock Purchases</title>
+<style>
+  body { font: 15px/1.5 system-ui, sans-serif; margin: 0 auto; max-width: 1100px; padding: 24px 16px; color: #1a1a1a; background: #fafafa; }
+  h1 { margin: 0 0 4px; font-size: 22px; }
+  p.sub { margin: 0 0 20px; color: #555; }
+  .wrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; background: #fff; }
+  th, td { padding: 8px 10px; border-bottom: 1px solid #e5e5e5; text-align: left; white-space: nowrap; }
+  th { font-size: 13px; color: #555; font-weight: 600; }
+  td.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.ceo { white-space: normal; }
+  a { color: #0b57d0; }
+  @media (prefers-color-scheme: dark) {
+    body { background: #121212; color: #e8e8e8; } table { background: #1c1c1c; }
+    th, td { border-color: #333; } p.sub, th { color: #aaa; } a { color: #8ab4f8; }
+  }
+</style>
+</head>
+<body>
+<h1>CEO open-market stock purchases</h1>
+<p class="sub">Nasdaq and NYSE only, from SEC Form 4 filings. Alerts trigger at 0.01% of market cap (minimum $100k, maximum $1M), or when the buy grows the CEO's stake by 25% or more (minimum $50k).</p>
+<div class="wrap">
+<table>
+  <thead><tr><th>Trade date</th><th>Ticker</th><th>Company</th><th>CEO</th><th>Value</th><th>Shares</th><th>Avg price</th><th>Stake</th><th>Mkt cap</th><th>Filing</th></tr></thead>
+  <tbody id="rows"><tr><td colspan="10">Loading…</td></tr></tbody>
+</table>
+</div>
+<script>
+const money = (n) => !n ? '—' : n >= 1e12 ? `$${(n / 1e12).toFixed(2)}T` : n >= 1e9 ? `$${(n / 1e9).toFixed(1)}B` : n >= 999.5e3 ? `$${(n / 1e6).toFixed(2)}M` : `$${Math.round(n / 1e3)}k`;
+fetch('alerts.json', { cache: 'no-store' }).then((r) => r.json()).then((alerts) => {
+  const body = document.getElementById('rows');
+  body.replaceChildren();
+  if (!alerts.length) body.innerHTML = '<tr><td colspan="10">No alerts yet.</td></tr>';
+  for (const a of alerts) {
+    const tr = body.insertRow();
+    // textContent only: names come from SEC filings, so never insert them as HTML
+    const cells = [a.date, a.ticker, a.company, a.ceo, money(a.value), a.shares.toLocaleString('en-US'),
+      `$${a.avgPrice.toFixed(2)}`, a.growth === null ? 'new' : `+${Math.round(a.growth * 100)}%`, money(a.marketCap)];
+    cells.forEach((text, i) => { const td = tr.insertCell(); td.textContent = text; if (i >= 4 && i <= 8) td.className = 'num'; if (i === 3) td.className = 'ceo'; });
+    const link = document.createElement('a');
+    link.href = a.url; link.textContent = 'SEC'; link.rel = 'noopener';
+    tr.insertCell().append(link);
+  }
+}).catch(() => { document.getElementById('rows').innerHTML = '<tr><td colspan="10">Could not load alerts.</td></tr>'; });
+</script>
+</body>
+</html>

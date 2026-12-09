@@ -1,0 +1,189 @@
+// Watches SEC EDGAR for open-market stock purchases by CEOs of Nasdaq/NYSE companies.
+// Run: SEC_USER_AGENT="Your Name you@email.com" DISCORD_WEBHOOK_URL=... node tracker.mjs
+import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+
+const SEEN_FILE = new URL('./data/seen.json', import.meta.url);
+const ALERTS_FILE = new URL('./docs/alerts.json', import.meta.url);
+const EXCHANGES = new Set(['Nasdaq', 'NYSE']);
+const MAX_PAGES = 10; // shortcut: 1000 feed entries per run; if >~400 Form 4s land between runs, older ones are missed. Upgrade to daily-index backfill if that happens.
+
+// ---------- pure logic (tested) ----------
+
+const decode = (s) => s.replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+const blocks = (xml, tag) => [...xml.matchAll(new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`, 'g'))].map((m) => m[1]);
+// Form 4 fields are either <tag>text</tag> or <tag><value>text</value></tag>
+const val = (xml, tag) => {
+  const b = blocks(xml, tag)[0];
+  if (b === undefined) return '';
+  const v = blocks(b, 'value')[0];
+  return decode((v ?? b).trim());
+};
+const num = (s) => (s === '' ? NaN : Number(s));
+
+export const isCeo = (title) => /\bC\.?E\.?O\b|chief\s+executive/i.test(title);
+
+/** Returns null unless the filing has a CEO open-market purchase (code P). */
+export function parseForm4(xml) {
+  if (val(xml, 'documentType') !== '4') return null;
+  const ceo = blocks(xml, 'reportingOwner')
+    .map((o) => ({ name: val(o, 'rptOwnerName'), title: `${val(o, 'officerTitle')} ${val(o, 'otherText')}`.trim() }))
+    .find((o) => isCeo(o.title));
+  if (!ceo) return null;
+
+  const table = blocks(xml, 'nonDerivativeTable')[0] ?? '';
+  const rows = [...blocks(table, 'nonDerivativeTransaction'), ...blocks(table, 'nonDerivativeHolding')];
+  const holdingsAfter = new Map(); // ownership bucket -> shares held after the last row in that bucket
+  let shares = 0, value = 0, date = '';
+  for (const r of rows) {
+    const bucket = `${val(r, 'directOrIndirectOwnership')}|${val(r, 'natureOfOwnership')}`;
+    const after = num(val(r, 'sharesOwnedFollowingTransaction'));
+    if (!isNaN(after)) holdingsAfter.set(bucket, after);
+    if (val(r, 'transactionCode') !== 'P' || val(r, 'transactionAcquiredDisposedCode') !== 'A') continue;
+    const s = num(val(r, 'transactionShares')), p = num(val(r, 'transactionPricePerShare'));
+    if (!(s > 0) || !(p > 0)) continue; // price sometimes only in a footnote; can't value it
+    shares += s;
+    value += s * p;
+    date ||= val(r, 'transactionDate').slice(0, 10); // some filers append a UTC offset
+  }
+  if (!shares) return null;
+  // shortcut: growth only counts holdings listed in this filing; shares held elsewhere make it look bigger
+  const before = [...holdingsAfter.values()].reduce((a, b) => a + b, 0) - shares;
+  return {
+    ticker: val(xml, 'issuerTradingSymbol').toUpperCase(),
+    company: val(xml, 'issuerName'),
+    ceo: ceo.name,
+    title: ceo.title,
+    date,
+    shares,
+    value,
+    avgPrice: value / shares,
+    growth: before > 0 ? shares / before : Infinity,
+  };
+}
+
+/** Dynamic threshold: 0.01% of market cap, clamped to $100k–$1M. Unknown cap => $100k. */
+export const capThreshold = (marketCap) => Math.min(1e6, Math.max(1e5, (marketCap || 0) * 1e-4));
+
+export const shouldAlert = ({ value, marketCap, growth }) =>
+  value >= capThreshold(marketCap) || (growth >= 0.25 && value >= 5e4);
+
+/** Latest dei:EntityCommonStockSharesOutstanding, summed across classes in the same report. */
+export function latestSharesOutstanding(concept) {
+  const rows = concept?.units?.shares ?? [];
+  if (!rows.length) return 0;
+  const last = rows.reduce((a, b) => (b.filed > a.filed || (b.filed === a.filed && b.end > a.end) ? b : a));
+  return rows.filter((r) => r.accn === last.accn && r.end === last.end).reduce((a, r) => a + r.val, 0);
+}
+
+/** Atom feed entries -> [{ accession, issuerCik, url }] for plain Form 4s (no amendments). */
+export function parseFeed(atom) {
+  const out = new Map();
+  for (const e of blocks(atom, 'entry')) {
+    if (!/term="4"/.test(e)) continue;
+    const accession = e.match(/accession-number=([\d-]+)/)?.[1];
+    const issuer = decode(val(e, 'title')).match(/\((\d{10})\) \(Issuer\)/)?.[1];
+    if (!accession) continue;
+    const item = out.get(accession) ?? { accession, url: e.match(/href="([^"]+)"/)?.[1] };
+    if (issuer) item.issuerCik = Number(issuer);
+    out.set(accession, item);
+  }
+  return [...out.values()];
+}
+
+const money = (n) => (n >= 1e12 ? `$${(n / 1e12).toFixed(2)}T` : n >= 1e9 ? `$${(n / 1e9).toFixed(1)}B` : n >= 999.5e3 ? `$${(n / 1e6).toFixed(2)}M` : `$${Math.round(n / 1e3)}k`);
+
+export const discordMessage = (a) =>
+  `**${a.ticker}** (${a.exchange}) — CEO ${a.ceo} bought **${money(a.value)}** ` +
+  `(${a.shares.toLocaleString('en-US')} sh @ $${a.avgPrice.toFixed(2)}) on ${a.date}` +
+  `${a.growth === null ? ' · new position' : ` · stake +${Math.round(a.growth * 100)}%`}` +
+  `${a.marketCap ? ` · mkt cap ${money(a.marketCap)}` : ''}\n${a.url}`;
+
+// ---------- I/O ----------
+
+const UA = process.env.SEC_USER_AGENT;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function sec(url, as = 'text') {
+  await sleep(150); // SEC fair-access limit is 10 req/s
+  const res = await fetch(url, { headers: { 'User-Agent': UA } });
+  if (!res.ok) throw new Error(`${res.status} ${url}`);
+  return res[as]();
+}
+
+async function marketCap(cik, price) {
+  try {
+    const concept = await sec(`https://data.sec.gov/api/xbrl/companyconcept/CIK${String(cik).padStart(10, '0')}/dei/EntityCommonStockSharesOutstanding.json`, 'json');
+    return latestSharesOutstanding(concept) * price;
+  } catch {
+    return 0; // no XBRL data (e.g. new listing) -> falls back to the $100k floor
+  }
+}
+
+async function notify(alert) {
+  const hook = process.env.DISCORD_WEBHOOK_URL;
+  const content = discordMessage(alert);
+  if (!hook) return console.log('[dry run]', content);
+  const res = await fetch(hook, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'User-Agent': 'ceo-stock-tracker' },
+    body: JSON.stringify({ content }),
+  });
+  if (!res.ok) throw new Error(`Discord ${res.status}: ${await res.text()}`);
+}
+
+const readJson = (file, fallback) => (existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : fallback);
+
+async function main() {
+  if (!UA) throw new Error('Set SEC_USER_AGENT to "Your Name your@email.com" (SEC requires it)');
+  const seen = new Set(readJson(SEEN_FILE, []));
+  const alerts = readJson(ALERTS_FILE, []);
+
+  const listed = new Map();
+  for (const [cik, name, ticker, exchange] of (await sec('https://www.sec.gov/files/company_tickers_exchange.json', 'json')).data)
+    if (EXCHANGES.has(exchange) && !listed.has(cik)) listed.set(cik, { ticker, exchange });
+
+  // Feed is newest-first: page until we reach filings handled last run.
+  const filings = new Map();
+  for (let page = 0; page < MAX_PAGES; page++) {
+    const atom = await sec(`https://www.sec.gov/cgi-bin/browse-edgar?action=getcurrent&type=4&owner=include&count=100&start=${page * 100}&output=atom`);
+    const entries = parseFeed(atom);
+    for (const f of entries) if (!seen.has(f.accession)) filings.set(f.accession, { ...filings.get(f.accession), ...f });
+    if (entries.length === 0 || entries.some((f) => seen.has(f.accession))) break;
+  }
+
+  let checked = 0, found = 0;
+  for (const f of [...filings.values()].reverse()) {
+    const company = listed.get(f.issuerCik);
+    if (!f.issuerCik || !company) { seen.add(f.accession); continue; }
+    try {
+      const nodash = f.accession.replace(/-/g, '');
+      const txt = await sec(`https://www.sec.gov/Archives/edgar/data/${f.issuerCik}/${nodash}/${f.accession}.txt`);
+      checked++;
+      const buy = parseForm4(blocks(txt, 'XML')[0] ?? '');
+      if (buy) {
+        const cap = await marketCap(f.issuerCik, buy.avgPrice);
+        if (shouldAlert({ ...buy, marketCap: cap })) {
+          const alert = {
+            ...buy, ...company, ticker: buy.ticker || company.ticker,
+            growth: isFinite(buy.growth) ? buy.growth : null,
+            marketCap: cap, threshold: capThreshold(cap),
+            accession: f.accession, url: f.url, alertedAt: new Date().toISOString(),
+          };
+          await notify(alert);
+          alerts.unshift(alert);
+          found++;
+        }
+      }
+      seen.add(f.accession);
+    } catch (err) {
+      console.error(`skip ${f.accession} (will retry): ${err.message}`);
+    }
+  }
+
+  writeFileSync(SEEN_FILE, JSON.stringify([...seen].slice(-5000)));
+  writeFileSync(ALERTS_FILE, JSON.stringify(alerts.slice(0, 500), null, 1));
+  console.log(`new filings: ${filings.size}, Nasdaq/NYSE checked: ${checked}, alerts: ${found}`);
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) main().catch((e) => { console.error(e); process.exit(1); });

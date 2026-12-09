@@ -1,0 +1,75 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { parseForm4, shouldAlert, capThreshold, isCeo, latestSharesOutstanding, parseFeed } from './tracker.mjs';
+
+const tx = (code, shares, price, after, ad = 'A', nature = 'D') => `
+  <nonDerivativeTransaction>
+    <transactionDate><value>2026-12-08</value></transactionDate>
+    <transactionCoding><transactionCode>${code}</transactionCode></transactionCoding>
+    <transactionAmounts>
+      <transactionShares><value>${shares}</value></transactionShares>
+      <transactionPricePerShare><value>${price}</value></transactionPricePerShare>
+      <transactionAcquiredDisposedCode><value>${ad}</value></transactionAcquiredDisposedCode>
+    </transactionAmounts>
+    <postTransactionAmounts><sharesOwnedFollowingTransaction><value>${after}</value></sharesOwnedFollowingTransaction></postTransactionAmounts>
+    <ownershipNature><directOrIndirectOwnership><value>${nature}</value></directOrIndirectOwnership></ownershipNature>
+  </nonDerivativeTransaction>`;
+
+const form4 = (title, rows) => `<ownershipDocument><documentType>4</documentType>
+  <issuer><issuerCik>0000000001</issuerCik><issuerName>Acme &amp; Co</issuerName><issuerTradingSymbol>acme</issuerTradingSymbol></issuer>
+  <reportingOwner><reportingOwnerId><rptOwnerName>Doe Jane</rptOwnerName></reportingOwnerId>
+    <reportingOwnerRelationship><isOfficer>1</isOfficer><officerTitle>${title}</officerTitle><otherText></otherText></reportingOwnerRelationship>
+  </reportingOwner>
+  <nonDerivativeTable>${rows}
+    <nonDerivativeHolding><postTransactionAmounts><sharesOwnedFollowingTransaction><value>5000</value></sharesOwnedFollowingTransaction></postTransactionAmounts>
+      <ownershipNature><directOrIndirectOwnership><value>I</value></directOrIndirectOwnership><natureOfOwnership><value>By Trust</value></natureOfOwnership></ownershipNature></nonDerivativeHolding>
+  </nonDerivativeTable></ownershipDocument>`;
+
+test('CEO detection', () => {
+  for (const t of ['CEO', 'President & CEO', 'Chief Executive Officer', 'Co-C.E.O.', 'Chairman and Chief  Executive']) assert.ok(isCeo(t), t);
+  for (const t of ['CFO', 'EVP, CLO, CORP. SEC.', 'Chief Financial Officer', 'Director']) assert.ok(!isCeo(t), t);
+});
+
+test('sums CEO open-market buys, ignores sales and grants, computes stake growth', () => {
+  const r = parseForm4(form4('President and CEO', tx('P', 1000, 50, 11000) + tx('P', 1000, 60, 12000) + tx('S', 500, 55, 11500, 'D') + tx('A', 999, 0, 12499)));
+  assert.equal(r.ticker, 'ACME');
+  assert.equal(r.company, 'Acme & Co');
+  assert.equal(r.shares, 2000);
+  assert.equal(r.value, 110000);
+  assert.equal(r.avgPrice, 55);
+  // holdings after: direct 12499 + trust 5000 = 17499; before = 17499 - 2000
+  assert.equal(r.growth, 2000 / 15499);
+});
+
+test('ignores non-CEOs and filings without purchases', () => {
+  assert.equal(parseForm4(form4('CFO', tx('P', 1000, 50, 11000))), null);
+  assert.equal(parseForm4(form4('CEO', tx('S', 1000, 50, 11000, 'D'))), null);
+  assert.equal(parseForm4(form4('CEO', tx('P', 1000, '', 11000))), null); // no price
+});
+
+test('dynamic threshold', () => {
+  assert.equal(capThreshold(0), 1e5);
+  assert.equal(capThreshold(5e8), 1e5);
+  assert.equal(capThreshold(3e9), 3e5);
+  assert.equal(capThreshold(3e12), 1e6);
+  assert.ok(shouldAlert({ value: 3e5, marketCap: 3e9, growth: 0.01 }));
+  assert.ok(!shouldAlert({ value: 2.9e5, marketCap: 3e9, growth: 0.01 }));
+  assert.ok(shouldAlert({ value: 6e4, marketCap: 3e12, growth: 0.3 })); // big stake increase
+  assert.ok(!shouldAlert({ value: 4e4, marketCap: 3e12, growth: 5 })); // too small regardless
+});
+
+test('shares outstanding: latest report, summed across classes', () => {
+  assert.equal(latestSharesOutstanding({ units: { shares: [
+    { end: '2026-04-01', val: 10, accn: 'a', filed: '2026-04-10' },
+    { end: '2026-07-01', val: 20, accn: 'b', filed: '2026-07-10' },
+    { end: '2026-07-01', val: 5, accn: 'b', filed: '2026-07-10' },
+  ] } }), 25);
+  assert.equal(latestSharesOutstanding({}), 0);
+});
+
+test('feed parsing keeps Form 4s and finds the issuer', () => {
+  const entry = (title, term, acc) => `<entry><title>${title}</title><link rel="alternate" href="https://x/${acc}-index.htm"/><category term="${term}"/><id>urn:tag:sec.gov,2008:accession-number=${acc}</id></entry>`;
+  const feed = entry('4 - Doe Jane (0001599418) (Reporting)', '4', '0001-26-1') + entry('4 - Acme Inc (0001588978) (Issuer)', '4', '0001-26-1')
+    + entry('497K - Fund (0000890540) (Filer)', '497K', '0002-26-2') + entry('4/A - Acme (0001588978) (Issuer)', '4/A', '0003-26-3');
+  assert.deepEqual(parseFeed(feed), [{ accession: '0001-26-1', url: 'https://x/0001-26-1-index.htm', issuerCik: 1588978 }]);
+});
