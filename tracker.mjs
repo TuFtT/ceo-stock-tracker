@@ -138,6 +138,10 @@ async function main() {
   if (!UA) throw new Error('Set SEC_USER_AGENT to "Your Name your@email.com" (SEC requires it)');
   const seen = new Set(readJson(SEEN_FILE, []));
   const alerts = readJson(ALERTS_FILE, []);
+  if (process.env.TEST_DISCORD === 'true') {
+    if (!process.env.DISCORD_WEBHOOK_URL || !alerts.length) throw new Error('Test needs DISCORD_WEBHOOK_URL and at least one saved alert');
+    return notify({ ...alerts[0], ticker: `TEST ${alerts[0].ticker}` });
+  }
 
   const listed = new Map();
   for (const [cik, name, ticker, exchange] of (await sec('https://www.sec.gov/files/company_tickers_exchange.json', 'json')).data)
@@ -170,7 +174,8 @@ async function main() {
             marketCap: cap, threshold: capThreshold(cap),
             accession: f.accession, url: f.url, alertedAt: new Date().toISOString(),
           };
-          await notify(alert);
+          // fail the run (after state is saved) so GitHub emails you about a broken webhook
+          await notify(alert).catch((e) => { process.exitCode = 1; throw e; });
           alerts.unshift(alert);
           found++;
         }

@@ -23,7 +23,9 @@ The threshold numbers are in `capThreshold` and `shouldAlert` in `tracker.mjs`.
    - `DISCORD_WEBHOOK_URL`: the webhook URL.
    - `SEC_USER_AGENT`: your name and email, for example `Jane Doe jane@example.com`. The SEC requires every automated request to identify its sender.
 3. Settings → Pages: deploy from branch `main`, folder `/docs`.
-4. Actions tab → "CEO purchase tracker" → Run workflow, to check that it works.
+4. Actions tab → "CEO purchase tracker" → Run workflow, to check that it works. Tick "Only send the newest saved alert to Discord" to test the webhook. The test message's ticker starts with TEST.
+
+If a Discord send fails, the run is marked failed, so GitHub emails you.
 
 ## Run locally
 
