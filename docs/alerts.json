@@ -1,5 +1,22 @@
 [
  {
+  "ticker": "SF",
+  "company": "STIFEL FINANCIAL CORP",
+  "ceo": "KRUSZEWSKI RONALD J",
+  "title": "Chief Executive Officer",
+  "date": "2026-12-11",
+  "shares": 16000,
+  "value": 1000000,
+  "avgPrice": 62.5,
+  "growth": 0.008496118070552826,
+  "exchange": "NYSE",
+  "marketCap": 4349028062.5,
+  "threshold": 434902.80625,
+  "accession": "0001193125-26-494199",
+  "url": "https://www.sec.gov/Archives/edgar/data/1203674/000119312526494199/0001193125-26-494199-index.htm",
+  "alertedAt": "2026-12-11T20:32:15.271Z"
+ },
+ {
   "ticker": "BKV",
   "company": "BKV Corp",
   "ceo": "Kalnin Christopher P",
