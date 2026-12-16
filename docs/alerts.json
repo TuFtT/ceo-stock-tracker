@@ -1,5 +1,22 @@
 [
  {
+  "ticker": "BH",
+  "company": "Biglari Holdings Inc.",
+  "ceo": "BIGLARI, SARDAR",
+  "title": "Chairman and CEO",
+  "date": "2026-12-15",
+  "shares": 2000,
+  "value": 3982000,
+  "avgPrice": 1991,
+  "growth": 0.0013164182366051152,
+  "exchange": "NYSE",
+  "marketCap": 411866224,
+  "threshold": 100000,
+  "accession": "0000921895-26-003344",
+  "url": "https://www.sec.gov/Archives/edgar/data/1726173/000092189526003344/0000921895-26-003344-index.htm",
+  "alertedAt": "2026-12-16T10:18:48.984Z"
+ },
+ {
   "ticker": "TEAM",
   "company": "Atlassian Corp",
   "ceo": "Cannon-Brookes Michael",
