@@ -1,5 +1,22 @@
 [
  {
+  "ticker": "API",
+  "company": "Agora, Inc.",
+  "ceo": "Zhao Bin",
+  "title": "Chief Executive Officer",
+  "date": "2026-12-14",
+  "shares": 43313,
+  "value": 153226.53129999997,
+  "avgPrice": 3.537656853600535,
+  "growth": 0.0005019713265698802,
+  "exchange": "Nasdaq",
+  "marketCap": 0,
+  "threshold": 100000,
+  "accession": "0001193125-26-500096",
+  "url": "https://www.sec.gov/Archives/edgar/data/1843236/000119312526500096/0001193125-26-500096-index.htm",
+  "alertedAt": "2026-12-17T07:37:28.646Z"
+ },
+ {
   "ticker": "GAM",
   "company": "GENERAL AMERICAN INVESTORS CO INC",
   "ceo": "Priest Jeffrey W",
