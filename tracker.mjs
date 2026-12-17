@@ -23,6 +23,10 @@ const num = (s) => (s === '' ? NaN : Number(s));
 
 export const isCeo = (title) => /\bC\.?E\.?O\b|chief\s+executive/i.test(title);
 
+// Code P means "open market or private purchase"; a row's footnotes give away the private ones
+// (family/trust transfers, debt swaps, buying straight from the company).
+const NOT_OPEN_MARKET = /intra-?family|promissory note|16a-13|change in (the )?form|in satisfaction of|in exchange for|exchange agreement|debt (exchange|conversion)|conversion of|\bgift|estate of|distribut(ed|ion)|transfer(red|s)? (from|to|between|among)|(purchased|acquired|bought) (directly )?from|private(ly)?[- ]negotiated|private (placement|purchase|sale|transaction)|subscription agreement|securities purchase agreement|offering|underwrit/i;
+
 /** Returns null unless the filing has a CEO open-market purchase (code P). */
 export function parseForm4(xml) {
   if (val(xml, 'documentType') !== '4') return null;
@@ -33,6 +37,7 @@ export function parseForm4(xml) {
 
   const table = blocks(xml, 'nonDerivativeTable')[0] ?? '';
   const rows = [...blocks(table, 'nonDerivativeTransaction'), ...blocks(table, 'nonDerivativeHolding')];
+  const notes = Object.fromEntries([...xml.matchAll(/<footnote id=["']([^"']+)["']>([\s\S]*?)<\/footnote>/g)].map((m) => [m[1], m[2]]));
   const holdingsAfter = new Map(); // ownership bucket -> shares held after the last row in that bucket
   let shares = 0, value = 0, date = '';
   for (const r of rows) {
@@ -40,6 +45,9 @@ export function parseForm4(xml) {
     const after = num(val(r, 'sharesOwnedFollowingTransaction'));
     if (!isNaN(after)) holdingsAfter.set(bucket, after);
     if (val(r, 'transactionCode') !== 'P' || val(r, 'transactionAcquiredDisposedCode') !== 'A') continue;
+    // shortcut: only footnotes on this row are read, not <remarks>; widen if private deals explained only in remarks slip through
+    const rowNotes = [...r.matchAll(/<footnoteId id=["']([^"']+)/g)].map((m) => notes[m[1]] ?? '').join(' ');
+    if (NOT_OPEN_MARKET.test(rowNotes)) continue;
     const s = num(val(r, 'transactionShares')), p = num(val(r, 'transactionPricePerShare'));
     if (!(s > 0) || !(p > 0)) continue; // price sometimes only in a footnote; can't value it
     shares += s;

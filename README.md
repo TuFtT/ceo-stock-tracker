@@ -8,7 +8,7 @@ Every 15 minutes a GitHub Action runs `tracker.mjs`, which:
 
 1. Reads the SEC EDGAR feed of new Form 4 filings. Insiders must file a Form 4 within 2 business days of trading.
 2. Keeps only filings from companies the SEC lists on Nasdaq or NYSE.
-3. Keeps only open-market purchases (transaction code `P`) by a filer whose title contains CEO or Chief Executive. Grants, option exercises and sales are ignored.
+3. Keeps only open-market purchases (transaction code `P`) by a filer whose title contains CEO or Chief Executive. Grants, option exercises, gifts and sales are ignored. Code `P` also covers private purchases, so a purchase is dropped when its footnotes describe one: a transfer between family trusts or partnerships, a debt-for-shares swap, or shares bought directly from the company or in an offering (`NOT_OPEN_MARKET` in `tracker.mjs`).
 4. Sends an alert if **either** rule is met:
    - the value is at least **0.01% of market cap**, but no less than $100k and no more than $1M. Market cap is shares outstanding (from SEC XBRL data) × the purchase price. If market cap is unknown, the $100k floor applies.
    - the purchase grows the CEO's holdings by **25% or more** and is worth at least $50k.

@@ -47,6 +47,19 @@ test('ignores non-CEOs and filings without purchases', () => {
   assert.equal(parseForm4(form4('CEO', tx('P', 1000, '', 11000))), null); // no price
 });
 
+test('skips code-P rows whose footnotes show a private or family deal', () => {
+  const withNote = (note) => form4('CEO', tx('P', 1000, 50, 11000).replace('</transactionShares>', '<footnoteId id="F1"/></transactionShares>'))
+    .replace('</ownershipDocument>', `<footnotes><footnote id="F1">${note}</footnote></footnotes></ownershipDocument>`);
+  // real filings: RBCAA trust transfer, COSM debt swap
+  assert.equal(parseForm4(withNote('Teebank Family Limited Partnership delivered 1,015,215 shares to the JST Sub Trust at $77.78 per share in satisfaction and purchase of certain intra-family promissory notes.')), null);
+  assert.equal(parseForm4(withNote('Pursuant to a debt exchange agreement by and between Grigorios Siokas, the Company&apos;s CEO and the Company')), null);
+  assert.equal(parseForm4(withNote('Shares purchased from the Reporting Person&apos;s spouse in a private transaction.')), null);
+  // real open-market buys must survive
+  assert.ok(parseForm4(withNote('The price reported in Column 4 is a weighted average purchase price. These shares were purchased in multiple open market transactions.')));
+  assert.ok(parseForm4(withNote('Shares are held by CBC Co Pty Limited as trustee for the Cannon-Brookes Head Trust.')));
+  assert.ok(parseForm4(withNote('This transaction was effected pursuant to a Rule 10b5-1 trading plan.')));
+});
+
 test('dynamic threshold', () => {
   assert.equal(capThreshold(0), 1e5);
   assert.equal(capThreshold(5e8), 1e5);

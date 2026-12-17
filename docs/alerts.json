@@ -51,23 +51,6 @@
   "alertedAt": "2026-12-16T20:00:39.845Z"
  },
  {
-  "ticker": "RBCAA",
-  "company": "REPUBLIC BANCORP INC /KY/",
-  "ceo": "TRAGER STEVE",
-  "title": "EXECUTIVE CHAIR & CEO",
-  "date": "2026-12-14",
-  "shares": 595851.774,
-  "value": 46345350.98172,
-  "avgPrice": 77.78,
-  "growth": 0.14702930806556422,
-  "exchange": "Nasdaq",
-  "marketCap": 0,
-  "threshold": 100000,
-  "accession": "0001078587-26-000002",
-  "url": "https://www.sec.gov/Archives/edgar/data/1078587/000107858726000002/0001078587-26-000002-index.htm",
-  "alertedAt": "2026-12-16T20:00:34.603Z"
- },
- {
   "ticker": "BH",
   "company": "Biglari Holdings Inc.",
   "ceo": "BIGLARI, SARDAR",
@@ -338,22 +321,5 @@
   "accession": "0002061858-26-000009",
   "url": "https://www.sec.gov/Archives/edgar/data/2061858/000206185826000009/0002061858-26-000009-index.htm",
   "alertedAt": "2026-12-09T21:57:16.462Z"
- },
- {
-  "ticker": "COSM",
-  "company": "Cosmos Health Inc.",
-  "ceo": "Siokas Grigorios",
-  "title": "Chief Executive Officer",
-  "date": "2026-12-08",
-  "shares": 51240,
-  "value": 124000.8,
-  "avgPrice": 2.42,
-  "growth": 0.05971512946435855,
-  "exchange": "Nasdaq",
-  "marketCap": 13141531.7,
-  "threshold": 100000,
-  "accession": "0001477932-26-007474",
-  "url": "https://www.sec.gov/Archives/edgar/data/1660125/000147793226007474/0001477932-26-007474-index.htm",
-  "alertedAt": "2026-12-09T21:57:15.181Z"
  }
 ]
