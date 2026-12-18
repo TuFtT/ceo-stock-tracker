@@ -1,5 +1,22 @@
 [
  {
+  "ticker": "TMCR",
+  "company": "Metals Royalty Co Inc.",
+  "ceo": "Paes-Braga Brian",
+  "title": "Chairman & CEO",
+  "date": "2026-12-16",
+  "shares": 100410,
+  "value": 210758.77889999998,
+  "avgPrice": 2.098981962951897,
+  "growth": 0.005681667075019395,
+  "exchange": "Nasdaq",
+  "marketCap": 106894082.0018889,
+  "threshold": 100000,
+  "accession": "0001104659-26-138682",
+  "url": "https://www.sec.gov/Archives/edgar/data/2122616/000110465926138682/0001104659-26-138682-index.htm",
+  "alertedAt": "2026-12-18T08:16:04.449Z"
+ },
+ {
   "ticker": "TEAM",
   "company": "Atlassian Corp",
   "ceo": "Cannon-Brookes Michael",
