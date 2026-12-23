@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseForm4, parseTrades, recapText, portfolioLine, shouldAlert, capThreshold, isCeo, latestSharesOutstanding, parseFeed } from './tracker.mjs';
+import { parseForm4, parseTrades, recapText, portfolioLine, buildRecap, shouldAlert, capThreshold, isCeo, latestSharesOutstanding, parseFeed } from './tracker.mjs';
 
 const tx = (code, shares, price, after, ad = 'A', nature = 'D') => `
   <nonDerivativeTransaction>
@@ -133,4 +133,21 @@ test('recap: first-time filer and long company lists', () => {
 test('portfolio line for all alerts', () => {
   assert.equal(portfolioLine([{ ticker: 'ACME', date: '2026-12-01', shares: 1000, value: 10000 }, { ticker: 'GONE', date: '2026-12-02', shares: 1, value: 5e5 }], quotes),
     'All alerts so far: 1 buys, $10k spent, worth $12k (+20%) · 1 more without price');
+});
+
+test('history pull stops at the run deadline, so a long run never times out and skips saving state', async () => {
+  const realFetch = globalThis.fetch, urls = [];
+  globalThis.fetch = async (url) => {
+    urls.push(url);
+    return { ok: true, text: async () => '', json: async () => ({ filings: { recent: { accessionNumber: ['0001-26-1'], filingDate: [new Date().toISOString().slice(0, 10)], form: ['4'] } } }) };
+  };
+  try {
+    const cache = {};
+    await buildRecap(42, 'x', [], cache, Date.now() - 1);
+    assert.deepEqual(urls, ['https://data.sec.gov/submissions/CIK0000000042.json']); // no filing fetches past the deadline
+    await buildRecap(42, 'x', [], cache, Date.now() + 60e3);
+    assert.equal(cache[42].length, 1);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
 });

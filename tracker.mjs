@@ -7,6 +7,8 @@ const SEEN_FILE = new URL('./data/seen.json', import.meta.url);
 const ALERTS_FILE = new URL('./docs/alerts.json', import.meta.url);
 const CEOS_FILE = new URL('./data/ceos.json', import.meta.url);
 const HISTORY_YEARS = 5;
+// A job that hits its 10-minute limit skips "Save state" and re-sends this run's alerts, so history pulls stop 4 minutes in.
+const RUN_DEADLINE = Date.now() + 4 * 60e3;
 const MAX_HISTORY_FILINGS = 150; // shortcut: a CEO's first recap reads only their newest 150 Form 4s; later alerts fill in older ones from the cache. Raise it if runs have time to spare.
 const EXCHANGES = new Set(['Nasdaq', 'NYSE']);
 const MAX_PAGES = 10; // shortcut: 1000 feed entries per run; if >~400 Form 4s land between runs, older ones are missed. Upgrade to daily-index backfill if that happens.
@@ -231,7 +233,7 @@ export async function quote(ticker) {
 }
 
 /** The CEO's Form 4s from the last HISTORY_YEARS, parsed and cached in `cache` (data/ceos.json) by owner CIK. */
-async function ceoFilings(ownerCik, cache) {
+async function ceoFilings(ownerCik, cache, deadline) {
   const cutoff = new Date(Date.now() - HISTORY_YEARS * 365.25 * DAY).toISOString().slice(0, 10);
   const have = (cache[ownerCik] ??= []);
   const known = new Set(have.map((f) => f.a));
@@ -242,6 +244,7 @@ async function ceoFilings(ownerCik, cache) {
     .sort((x, y) => y.filed.localeCompare(x.filed))
     .slice(0, MAX_HISTORY_FILINGS);
   for (const { a, filed } of todo) {
+    if (Date.now() > deadline) break; // the rest is fetched on a later alert
     try {
       const txt = await sec(`https://www.sec.gov/Archives/edgar/data/${ownerCik}/${a.replace(/-/g, '')}/${a}.txt`);
       have.push({ a, filed, ...parseTrades(blocks(txt, 'XML')[0] ?? '') });
@@ -254,8 +257,8 @@ async function ceoFilings(ownerCik, cache) {
 }
 
 /** Track record of the CEO before this filing, plus the all-alerts line. */
-export async function buildRecap(ownerCik, accession, alerts, cache) {
-  const filings = ownerCik ? (await ceoFilings(ownerCik, cache)).filter((f) => f.a !== accession) : [];
+export async function buildRecap(ownerCik, accession, alerts, cache, deadline = RUN_DEADLINE) {
+  const filings = ownerCik ? (await ceoFilings(ownerCik, cache, deadline)).filter((f) => f.a !== accession) : [];
   const prices = new Map();
   for (const t of new Set([...filings.filter((f) => f.buy).map((f) => f.ticker), ...alerts.map((a) => a.ticker)])) prices.set(t, t ? await quote(t) : null);
   return `${recapText(filings, prices, new Date().toISOString().slice(0, 10))}\n${portfolioLine(alerts, prices)}`;
