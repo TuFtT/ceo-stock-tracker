@@ -125,6 +125,70 @@ export const discordMessage = (a) =>
   `${a.growth === null ? ' · new position' : ` · stake +${Math.round(a.growth * 100)}%`}` +
   `${a.marketCap ? ` · mkt cap ${money(a.marketCap)}` : ''}\n${a.url}`;
 
+const pct = (r) => `${r >= 0 ? '+' : ''}${Math.round(r * 100)}%`;
+const total = (xs, key) => xs.reduce((sum, x) => sum + x[key], 0);
+const DAY = 864e5;
+
+/** Value today of { ticker, date, shares }, counting splits after the buy day; null without a price. */
+function worth({ ticker, date, shares }, quotes) {
+  const q = quotes.get(ticker);
+  if (!q) return null;
+  const factor = Object.values(q.splits ?? {})
+    .filter((s) => s.date * 1000 >= Date.parse(date) + DAY)
+    .reduce((f, s) => (f * s.numerator) / s.denominator, 1);
+  return shares * factor * q.price;
+}
+
+/** Track-record lines from a CEO's cached filings ({ a, filed, ticker, company, buy, sold }). */
+export function recapText(filings, quotes, today) {
+  if (!filings.length) return 'Track record before this buy: no earlier Form 4s found';
+  const since = filings.reduce((min, f) => (f.filed < min ? f.filed : min), filings[0].filed);
+  const lines = [`Track record before this buy (SEC filings since ${since})`];
+
+  const buys = filings.filter((f) => f.buy).map((f) => ({ ...f.buy, ticker: f.ticker }))
+    .map((b) => ({ ...b, now: worth(b, quotes) }))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  const priced = buys.filter((b) => b.now !== null).map((b) => ({ ...b, ret: b.now / b.value - 1 }));
+  if (!buys.length) lines.push('Buys: none in the filings read');
+  else {
+    const rest = buys.length - priced.length;
+    if (!priced.length) lines.push(`Buys: ${buys.length} · no prices found`);
+    else {
+      const spent = total(priced, 'value'), now = total(priced, 'now');
+      lines.push(`Buys: ${priced.length} for ${money(spent)}, worth ${money(now)} today (${pct(now / spent - 1)})` +
+        ` · ${priced.filter((b) => b.ret > 0).length} of ${priced.length} up${rest ? ` · ${rest} more without price` : ''}`);
+    }
+    lines.push('Recent: ' + buys.slice(0, 3).map((b) => `${b.date} ${b.ticker} ${money(b.value)} ${b.now === null ? 'no price' : pct(b.now / b.value - 1)}`).join(' · '));
+    if (priced.length >= 2) {
+      const [best, worst] = priced.reduce(([hi, lo], b) => [b.ret > hi.ret ? b : hi, b.ret < lo.ret ? b : lo], [priced[0], priced[0]]);
+      lines.push(`Best: ${best.date} ${best.ticker} ${pct(best.ret)} · Worst: ${worst.date} ${worst.ticker} ${pct(worst.ret)}`);
+    }
+  }
+
+  const cutoff = new Date(Date.parse(today) - 365 * DAY).toISOString().slice(0, 10);
+  const sold = filings.filter((f) => f.sold && f.sold.date > cutoff && f.sold.date <= today).reduce((sum, f) => sum + f.sold.value, 0);
+  lines.push(`Sold in last 12 months: ${sold ? money(sold) : 'none'}`);
+
+  const years = new Map(); // company -> [first year, last year]
+  for (const f of filings) {
+    if (!f.company) continue;
+    const y = f.filed.slice(0, 4), [first, last] = years.get(f.company) ?? [y, y];
+    years.set(f.company, [y < first ? y : first, y > last ? y : last]);
+  }
+  const companies = [...years].sort((a, b) => b[1][1].localeCompare(a[1][1])).slice(0, 4)
+    .map(([c, [first, last]]) => `${c} (${first === last ? first : `${first}–${last}`})`);
+  if (companies.length) lines.push(`Insider at: ${companies.join(' · ')}`);
+  return lines.join('\n');
+}
+
+/** One line: every saved alert's buy, valued at today's prices. */
+export function portfolioLine(alerts, quotes) {
+  const priced = alerts.map((a) => ({ value: a.value, now: worth(a, quotes) })).filter((a) => a.now !== null);
+  if (!priced.length) return `All alerts so far: ${alerts.length} buys, no prices found`;
+  const spent = total(priced, 'value'), now = total(priced, 'now'), rest = alerts.length - priced.length;
+  return `All alerts so far: ${priced.length} buys, ${money(spent)} spent, worth ${money(now)} (${pct(now / spent - 1)})${rest ? ` · ${rest} more without price` : ''}`;
+}
+
 // ---------- I/O ----------
 
 const UA = process.env.SEC_USER_AGENT;
