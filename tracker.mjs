@@ -27,40 +27,58 @@ export const isCeo = (title) => /\bC\.?E\.?O\b|chief\s+executive/i.test(title);
 // (family/trust transfers, debt swaps, buying straight from the company).
 const NOT_OPEN_MARKET = /intra-?family|promissory note|16a-13|change in (the )?form|in satisfaction of|in exchange for|exchange agreement|debt (exchange|conversion)|conversion of|\bgift|estate of|distribut(ed|ion)|transfer(red|s)? (from|to|between|among)|(purchased|acquired|bought) (directly )?from|private(ly)?[- ]negotiated|private (placement|purchase|sale|transaction)|subscription agreement|securities purchase agreement|offering|underwrit/i;
 
-/** Returns null unless the filing has a CEO open-market purchase (code P). */
-export function parseForm4(xml) {
-  if (val(xml, 'documentType') !== '4') return null;
-  const ceo = blocks(xml, 'reportingOwner')
-    .map((o) => ({ name: val(o, 'rptOwnerName'), title: `${val(o, 'officerTitle')} ${val(o, 'otherText')}`.trim() }))
-    .find((o) => isCeo(o.title));
-  if (!ceo) return null;
-
+/** Sums a Form 4's open-market buys (code P minus private deals) and sales (code S). */
+function trades(xml) {
   const table = blocks(xml, 'nonDerivativeTable')[0] ?? '';
   const rows = [...blocks(table, 'nonDerivativeTransaction'), ...blocks(table, 'nonDerivativeHolding')];
   const notes = Object.fromEntries([...xml.matchAll(/<footnote id=["']([^"']+)["']>([\s\S]*?)<\/footnote>/g)].map((m) => [m[1], m[2]]));
   const holdingsAfter = new Map(); // ownership bucket -> shares held after the last row in that bucket
-  let shares = 0, value = 0, date = '';
+  const buy = { date: '', shares: 0, value: 0 }, sold = { date: '', value: 0 };
   for (const r of rows) {
     const bucket = `${val(r, 'directOrIndirectOwnership')}|${val(r, 'natureOfOwnership')}`;
     const after = num(val(r, 'sharesOwnedFollowingTransaction'));
     if (!isNaN(after)) holdingsAfter.set(bucket, after);
-    if (val(r, 'transactionCode') !== 'P' || val(r, 'transactionAcquiredDisposedCode') !== 'A') continue;
+    const code = val(r, 'transactionCode') + val(r, 'transactionAcquiredDisposedCode');
+    if (code !== 'PA' && code !== 'SD') continue;
+    const s = num(val(r, 'transactionShares')), p = num(val(r, 'transactionPricePerShare'));
+    if (!(s > 0) || !(p > 0)) continue; // price sometimes only in a footnote; can't value it
+    const date = val(r, 'transactionDate').slice(0, 10); // some filers append a UTC offset
+    if (code === 'SD') { sold.value += s * p; sold.date ||= date; continue; }
     // shortcut: only footnotes on this row are read, not <remarks>; widen if private deals explained only in remarks slip through
     const rowNotes = [...r.matchAll(/<footnoteId id=["']([^"']+)/g)].map((m) => notes[m[1]] ?? '').join(' ');
     if (NOT_OPEN_MARKET.test(rowNotes)) continue;
-    const s = num(val(r, 'transactionShares')), p = num(val(r, 'transactionPricePerShare'));
-    if (!(s > 0) || !(p > 0)) continue; // price sometimes only in a footnote; can't value it
-    shares += s;
-    value += s * p;
-    date ||= val(r, 'transactionDate').slice(0, 10); // some filers append a UTC offset
+    buy.shares += s;
+    buy.value += s * p;
+    buy.date ||= date;
   }
+  return { buy, sold, holdingsAfter };
+}
+
+const issuer = (xml) => ({ ticker: val(xml, 'issuerTradingSymbol').toUpperCase(), company: val(xml, 'issuerName') });
+
+/** Any insider's Form 4 -> { ticker, company, buy, sold }, for the CEO's track record. */
+export function parseTrades(xml) {
+  if (val(xml, 'documentType') !== '4') return null;
+  const { buy, sold } = trades(xml);
+  return { ...issuer(xml), buy: buy.shares ? buy : null, sold: sold.value ? sold : null };
+}
+
+/** Returns null unless the filing has a CEO open-market purchase (code P). */
+export function parseForm4(xml) {
+  if (val(xml, 'documentType') !== '4') return null;
+  const ceo = blocks(xml, 'reportingOwner')
+    .map((o) => ({ name: val(o, 'rptOwnerName'), cik: Number(val(o, 'rptOwnerCik')), title: `${val(o, 'officerTitle')} ${val(o, 'otherText')}`.trim() }))
+    .find((o) => isCeo(o.title));
+  if (!ceo) return null;
+
+  const { buy: { date, shares, value }, holdingsAfter } = trades(xml);
   if (!shares) return null;
   // shortcut: growth only counts holdings listed in this filing; shares held elsewhere make it look bigger
   const before = [...holdingsAfter.values()].reduce((a, b) => a + b, 0) - shares;
   return {
-    ticker: val(xml, 'issuerTradingSymbol').toUpperCase(),
-    company: val(xml, 'issuerName'),
+    ...issuer(xml),
     ceo: ceo.name,
+    ownerCik: ceo.cik,
     title: ceo.title,
     date,
     shares,

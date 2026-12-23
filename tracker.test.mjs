@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { parseForm4, shouldAlert, capThreshold, isCeo, latestSharesOutstanding, parseFeed } from './tracker.mjs';
+import { parseForm4, parseTrades, shouldAlert, capThreshold, isCeo, latestSharesOutstanding, parseFeed } from './tracker.mjs';
 
 const tx = (code, shares, price, after, ad = 'A', nature = 'D') => `
   <nonDerivativeTransaction>
@@ -17,7 +17,7 @@ const tx = (code, shares, price, after, ad = 'A', nature = 'D') => `
 
 const form4 = (title, rows) => `<ownershipDocument><documentType>4</documentType>
   <issuer><issuerCik>0000000001</issuerCik><issuerName>Acme &amp; Co</issuerName><issuerTradingSymbol>acme</issuerTradingSymbol></issuer>
-  <reportingOwner><reportingOwnerId><rptOwnerName>Doe Jane</rptOwnerName></reportingOwnerId>
+  <reportingOwner><reportingOwnerId><rptOwnerCik>0001234567</rptOwnerCik><rptOwnerName>Doe Jane</rptOwnerName></reportingOwnerId>
     <reportingOwnerRelationship><isOfficer>1</isOfficer><officerTitle>${title}</officerTitle><otherText></otherText></reportingOwnerRelationship>
   </reportingOwner>
   <nonDerivativeTable>${rows}
@@ -54,10 +54,22 @@ test('skips code-P rows whose footnotes show a private or family deal', () => {
   assert.equal(parseForm4(withNote('Teebank Family Limited Partnership delivered 1,015,215 shares to the JST Sub Trust at $77.78 per share in satisfaction and purchase of certain intra-family promissory notes.')), null);
   assert.equal(parseForm4(withNote('Pursuant to a debt exchange agreement by and between Grigorios Siokas, the Company&apos;s CEO and the Company')), null);
   assert.equal(parseForm4(withNote('Shares purchased from the Reporting Person&apos;s spouse in a private transaction.')), null);
+  assert.equal(parseTrades(withNote('Teebank Family Limited Partnership delivered 1,015,215 shares to the JST Sub Trust at $77.78 per share in satisfaction and purchase of certain intra-family promissory notes.')).buy, null);
   // real open-market buys must survive
   assert.ok(parseForm4(withNote('The price reported in Column 4 is a weighted average purchase price. These shares were purchased in multiple open market transactions.')));
   assert.ok(parseForm4(withNote('Shares are held by CBC Co Pty Limited as trustee for the Cannon-Brookes Head Trust.')));
   assert.ok(parseForm4(withNote('This transaction was effected pursuant to a Rule 10b5-1 trading plan.')));
+});
+
+test('parseTrades: buys and sales for any insider role', () => {
+  const r = parseTrades(form4('Director', tx('P', 1000, 50, 11000) + tx('P', 1000, 60, 12000) + tx('S', 500, 55, 11500, 'D') + tx('A', 999, 0, 12499)));
+  assert.deepEqual(r, { ticker: 'ACME', company: 'Acme & Co', buy: { date: '2026-12-08', shares: 2000, value: 110000 }, sold: { date: '2026-12-08', value: 27500 } });
+  assert.deepEqual(parseTrades(form4('CFO', tx('A', 999, 0, 12499))), { ticker: 'ACME', company: 'Acme & Co', buy: null, sold: null });
+  assert.equal(parseTrades('<ownershipDocument><documentType>3</documentType></ownershipDocument>'), null);
+});
+
+test('parseForm4 returns the CEO owner SEC id', () => {
+  assert.equal(parseForm4(form4('CEO', tx('P', 1000, 50, 11000))).ownerCik, 1234567);
 });
 
 test('dynamic threshold', () => {
