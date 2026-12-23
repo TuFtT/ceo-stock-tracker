@@ -5,6 +5,9 @@ import { pathToFileURL } from 'node:url';
 
 const SEEN_FILE = new URL('./data/seen.json', import.meta.url);
 const ALERTS_FILE = new URL('./docs/alerts.json', import.meta.url);
+const CEOS_FILE = new URL('./data/ceos.json', import.meta.url);
+const HISTORY_YEARS = 5;
+const MAX_HISTORY_FILINGS = 150; // shortcut: a CEO's first recap reads only their newest 150 Form 4s; later alerts fill in older ones from the cache. Raise it if runs have time to spare.
 const EXCHANGES = new Set(['Nasdaq', 'NYSE']);
 const MAX_PAGES = 10; // shortcut: 1000 feed entries per run; if >~400 Form 4s land between runs, older ones are missed. Upgrade to daily-index backfill if that happens.
 
@@ -210,9 +213,60 @@ async function marketCap(cik, price) {
   }
 }
 
-async function notify(alert) {
+const quoteCache = new Map();
+
+/** Latest price and split history from Yahoo (unofficial, no key); null on any failure. Cached per run. */
+export async function quote(ticker) {
+  if (!quoteCache.has(ticker)) {
+    let q = null;
+    try {
+      const res = await fetch(`https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(ticker.replace(/\./g, '-'))}?range=10y&interval=3mo&events=split`,
+        { headers: { 'User-Agent': 'ceo-stock-tracker' } }); // no User-Agent gets a 429
+      const r = res.ok ? (await res.json()).chart?.result?.[0] : null;
+      if (r?.meta?.regularMarketPrice > 0) q = { price: r.meta.regularMarketPrice, splits: r.events?.splits ?? {} };
+    } catch {}
+    quoteCache.set(ticker, q);
+  }
+  return quoteCache.get(ticker);
+}
+
+/** The CEO's Form 4s from the last HISTORY_YEARS, parsed and cached in `cache` (data/ceos.json) by owner CIK. */
+async function ceoFilings(ownerCik, cache) {
+  const cutoff = new Date(Date.now() - HISTORY_YEARS * 365.25 * DAY).toISOString().slice(0, 10);
+  const have = (cache[ownerCik] ??= []);
+  const known = new Set(have.map((f) => f.a));
+  // shortcut: only filings.recent (the newest ~1000) is read and older pages in filings.files are ignored; enough for 5 years for nearly everyone
+  const r = (await sec(`https://data.sec.gov/submissions/CIK${String(ownerCik).padStart(10, '0')}.json`, 'json')).filings.recent;
+  const todo = r.accessionNumber.map((a, i) => ({ a, filed: r.filingDate[i], form: r.form[i] }))
+    .filter((f) => f.form === '4' && f.filed >= cutoff && !known.has(f.a))
+    .sort((x, y) => y.filed.localeCompare(x.filed))
+    .slice(0, MAX_HISTORY_FILINGS);
+  for (const { a, filed } of todo) {
+    try {
+      const txt = await sec(`https://www.sec.gov/Archives/edgar/data/${ownerCik}/${a.replace(/-/g, '')}/${a}.txt`);
+      have.push({ a, filed, ...parseTrades(blocks(txt, 'XML')[0] ?? '') });
+    } catch (err) {
+      console.error(`history ${a} (stopping, rest retried on the next alert): ${err.message}`);
+      break; // a refusal or rate limit usually hits every request that follows
+    }
+  }
+  return have.filter((f) => f.filed >= cutoff);
+}
+
+/** Track record of the CEO before this filing, plus the all-alerts line. */
+export async function buildRecap(ownerCik, accession, alerts, cache) {
+  const filings = ownerCik ? (await ceoFilings(ownerCik, cache)).filter((f) => f.a !== accession) : [];
+  const prices = new Map();
+  for (const t of new Set([...filings.filter((f) => f.buy).map((f) => f.ticker), ...alerts.map((a) => a.ticker)])) prices.set(t, t ? await quote(t) : null);
+  return `${recapText(filings, prices, new Date().toISOString().slice(0, 10))}\n${portfolioLine(alerts, prices)}`;
+}
+
+// The alert must go out even when the recap can't be built.
+const safeRecap = (...args) => buildRecap(...args).catch((e) => { console.error(`recap failed: ${e.message}`); return ''; });
+const withRecap = (alert, recap) => (discordMessage(alert) + (recap && `\n${recap}`)).slice(0, 2000); // Discord's limit
+
+async function notify(content) {
   const hook = process.env.DISCORD_WEBHOOK_URL;
-  const content = discordMessage(alert);
   if (!hook) return console.log('[dry run]', content);
   const res = await fetch(hook, {
     method: 'POST',
@@ -228,9 +282,12 @@ async function main() {
   if (!UA) throw new Error('Set SEC_USER_AGENT to "Your Name your@email.com" (SEC requires it)');
   const seen = new Set(readJson(SEEN_FILE, []));
   const alerts = readJson(ALERTS_FILE, []);
+  const ceos = readJson(CEOS_FILE, {});
   if (process.env.TEST_DISCORD === 'true') {
     if (!process.env.DISCORD_WEBHOOK_URL || !alerts.length) throw new Error('Test needs DISCORD_WEBHOOK_URL and at least one saved alert');
-    return notify({ ...alerts[0], ticker: `TEST ${alerts[0].ticker}` });
+    const a = alerts[0];
+    const ownerCik = a.ownerCik ?? parseForm4(blocks(await sec(a.url.replace('-index.htm', '.txt')), 'XML')[0] ?? '')?.ownerCik;
+    return notify(withRecap({ ...a, ticker: `TEST ${a.ticker}` }, await safeRecap(ownerCik, a.accession, alerts, ceos)));
   }
 
   const listed = new Map();
@@ -265,7 +322,8 @@ async function main() {
             accession: f.accession, url: f.url, alertedAt: new Date().toISOString(),
           };
           // fail the run (after state is saved) so GitHub emails you about a broken webhook
-          await notify(alert).catch((e) => { process.exitCode = 1; throw e; });
+          const recap = await safeRecap(alert.ownerCik, f.accession, [alert, ...alerts], ceos);
+          await notify(withRecap(alert, recap)).catch((e) => { process.exitCode = 1; throw e; });
           alerts.unshift(alert);
           found++;
         }
@@ -278,6 +336,7 @@ async function main() {
 
   writeFileSync(SEEN_FILE, JSON.stringify([...seen].slice(-5000)));
   writeFileSync(ALERTS_FILE, JSON.stringify(alerts.slice(0, 500), null, 1));
+  writeFileSync(CEOS_FILE, JSON.stringify(ceos)); // shortcut: grows with every new CEO; prune to CEOs in alerts.json if it passes a few MB
   console.log(`new filings: ${filings.size}, Nasdaq/NYSE checked: ${checked}, alerts: ${found}`);
 }
 
