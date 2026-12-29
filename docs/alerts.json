@@ -1,5 +1,23 @@
 [
  {
+  "ticker": "MITT",
+  "company": "TPG Mortgage Investment Trust, Inc.",
+  "ceo": "Durkin Thomas",
+  "ownerCik": 1722685,
+  "title": "CEO and President",
+  "date": "2026-12-29",
+  "shares": 100000,
+  "value": 448000.00000000006,
+  "avgPrice": 4.48,
+  "growth": 0.2682173204016823,
+  "exchange": "NYSE",
+  "marketCap": 142479568,
+  "threshold": 100000,
+  "accession": "0001628280-26-081421",
+  "url": "https://www.sec.gov/Archives/edgar/data/1722685/000162828026081421/0001628280-26-081421-index.htm",
+  "alertedAt": "2026-12-29T21:50:53.915Z"
+ },
+ {
   "ticker": "MDXG",
   "company": "MIMEDX GROUP, INC.",
   "ceo": "Capper Joseph H",
