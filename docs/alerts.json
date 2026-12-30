@@ -1,5 +1,23 @@
 [
  {
+  "ticker": "COE",
+  "company": "51Talk Online Education Group",
+  "ceo": "Huang Jack Jiajia",
+  "ownerCik": 2029760,
+  "title": "Chief Executive Officer",
+  "date": "2026-12-22",
+  "shares": 13740,
+  "value": 129793.80000000002,
+  "avgPrice": 9.446419213973801,
+  "growth": 0.00015480130790205472,
+  "exchange": "NYSE",
+  "marketCap": 0,
+  "threshold": 100000,
+  "accession": "0002029760-26-000012",
+  "url": "https://www.sec.gov/Archives/edgar/data/2029760/000202976026000012/0002029760-26-000012-index.htm",
+  "alertedAt": "2026-12-30T17:29:02.348Z"
+ },
+ {
   "ticker": "TEAM",
   "company": "Atlassian Corp",
   "ceo": "Cannon-Brookes Michael",
