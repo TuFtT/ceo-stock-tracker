@@ -1,5 +1,23 @@
 [
  {
+  "ticker": "TEAM",
+  "company": "Atlassian Corp",
+  "ceo": "Cannon-Brookes Michael",
+  "ownerCik": 1666120,
+  "title": "CEO, Co-Founder",
+  "date": "2026-12-28",
+  "shares": 13400,
+  "value": 1709445.5691000002,
+  "avgPrice": 127.57056485820897,
+  "growth": 0.01938264819047068,
+  "exchange": "Nasdaq",
+  "marketCap": 0,
+  "threshold": 100000,
+  "accession": "0001666120-26-000064",
+  "url": "https://www.sec.gov/Archives/edgar/data/1666120/000166612026000064/0001666120-26-000064-index.htm",
+  "alertedAt": "2026-12-30T02:29:01.034Z"
+ },
+ {
   "ticker": "MITT",
   "company": "TPG Mortgage Investment Trust, Inc.",
   "ceo": "Durkin Thomas",
